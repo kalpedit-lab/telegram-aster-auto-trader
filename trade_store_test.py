@@ -1,4 +1,5 @@
 
+import json
 import asyncio
 import uuid
 
@@ -46,7 +47,11 @@ async def main():
 
     assert current["remaining_quantity"] == 0
     assert current["status"] == "CLOSED"
-    assert current["executed_targets_json"] == "[1,2,3]"
+   actual_targets = json.loads(current["executed_targets_json"])
+
+print("Stored target history:", actual_targets)
+
+assert actual_targets == [1, 2, 3]
 
     assert not await record_target_execution(trade_id, 4, 1.0)
 
