@@ -1,12 +1,18 @@
 
 import re
 
+
 def get_number(text, labels):
     for label in labels:
-        pattern = rf"{label}\s*[:=@\-]?\s*`?(\d+(?:\.\d+)?)"
+        pattern = (
+            rf"\b{label}\b\s*[:=@\-]?\s*"
+            rf"`?(\d+(?:\.\d+)?)"
+        )
         match = re.search(pattern, text, re.IGNORECASE)
+
         if match:
             return float(match.group(1))
+
     return None
 
 
@@ -21,9 +27,9 @@ def parse_signal(message):
     else:
         return None
 
-    # Symbol
+    # Symbol: supports W/USDT, #W/USDT, SOLUSDT
     symbol_match = re.search(
-        r"#?([A-Z0-9]{2,15})\s*/?\s*USDT\b",
+        r"#?\s*([A-Z0-9]{1,15})\s*/?\s*USDT\b",
         text
     )
 
@@ -33,8 +39,9 @@ def parse_signal(message):
     symbol = symbol_match.group(1) + "USDT"
 
     # Prices
-    entry = get_number(text, ["ENTRY", "ENTRY PRICE"])
+    entry = get_number(text, ["ENTRY PRICE", "ENTRY"])
     stop_loss = get_number(text, ["STOP LOSS", "STOPLOSS", "SL"])
+
     tp1 = get_number(text, ["TARGET 1", "TP1", "TARGET"])
     tp2 = get_number(text, ["TARGET 2", "TP2"])
     tp3 = get_number(text, ["TARGET 3", "TP3"])
@@ -42,7 +49,7 @@ def parse_signal(message):
     if entry is None or stop_loss is None or tp1 is None:
         return None
 
-    # Validate stop and target direction
+    # Validate price direction
     if direction == "LONG":
         if not (stop_loss < entry < tp1):
             return None
