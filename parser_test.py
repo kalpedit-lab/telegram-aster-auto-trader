@@ -1,7 +1,8 @@
 
 from signal_parser import parse_signal
 
-samples = [
+# New trading signals
+valid_signals = [
     """
     🔴 SHORT SOLUSDT
     Entry: 55.50
@@ -19,16 +20,36 @@ samples = [
     """
 ]
 
-for number, message in enumerate(samples, start=1):
-    print(f"\n========== SAMPLE {number} ==========")
+# Trade updates that must be ignored
+updates = [
+    "SOLUSDT TP1 HIT",
+    "WUSDT TP2 REACHED",
+    "SOLUSDT SL HIT",
+    "Move SL to breakeven",
+    "Trade closed in profit",
+    "Stop Loss Updated"
+]
 
+print("========== NEW SIGNAL TESTS ==========")
+
+for number, message in enumerate(valid_signals, start=1):
     result = parse_signal(message)
 
     if result:
-        print("PASS: Signal parsed")
-        print(result)
+        print(f"PASS: Signal {number}: {result['symbol']}")
     else:
-        print("FAIL: Signal not recognized")
+        print(f"FAIL: Signal {number}")
         raise SystemExit(1)
 
-print("\nALL PARSER TESTS PASSED")
+print("\n========== UPDATE FILTER TESTS ==========")
+
+for message in updates:
+    result = parse_signal(message)
+
+    if result is None:
+        print(f"PASS: Ignored update: {message}")
+    else:
+        print(f"FAIL: Update incorrectly parsed: {message}")
+        raise SystemExit(1)
+
+print("\nALL TESTS PASSED")
