@@ -1,5 +1,6 @@
 
 import os
+import re
 import time
 from urllib.parse import urlencode
 
@@ -12,6 +13,8 @@ BASE_URL = "https://fapi.asterdex.com"
 CHAIN_ID = 1666
 ZERO_ADDRESS = "0x0000000000000000000000000000000000000000"
 
+ADDRESS_PATTERN = re.compile(r"^0x[a-fA-F0-9]{40}$")
+
 
 class AsterAPIError(Exception):
     pass
@@ -20,8 +23,14 @@ class AsterAPIError(Exception):
 class AsterClient:
 
     def __init__(self):
-        self.user = os.environ.get("ASTER_USER_ADDRESS", "").strip()
-        self.signer = os.environ.get("ASTER_AGENT_ADDRESS", "").strip()
+        self.user = os.environ.get(
+            "ASTER_USER_ADDRESS", ""
+        ).strip()
+
+        self.signer = os.environ.get(
+            "ASTER_AGENT_ADDRESS", ""
+        ).strip()
+
         self.private_key = os.environ.get(
             "ASTER_AGENT_PRIVATE_KEY", ""
         ).strip()
@@ -29,18 +38,21 @@ class AsterClient:
         if not self.user or not self.signer or not self.private_key:
             raise ValueError("Missing Aster wallet credentials.")
 
-        self.account = Account.from_key(self.private_key)
+        if not ADDRESS_PATTERN.fullmatch(self.user):
+            raise ValueError("Invalid main wallet address.")
+
+        if not ADDRESS_PATTERN.fullmatch(self.signer):
+            raise ValueError("Invalid Agent Wallet address.")
+
+        try:
+            self.account = Account.from_key(self.private_key)
+        except Exception:
+            raise ValueError("Invalid Agent Wallet private key.")
 
         if self.account.address.lower() != self.signer.lower():
             raise ValueError(
                 "Agent private key does not match ASTER_AGENT_ADDRESS."
             )
-
-        if not Account.is_address(self.user):
-            raise ValueError("Invalid main wallet address.")
-
-        if not Account.is_address(self.signer):
-            raise ValueError("Invalid Agent Wallet address.")
 
         self.last_nonce = 0
 
@@ -75,6 +87,7 @@ class AsterClient:
         }
 
         signable = encode_typed_data(full_message=typed_data)
+
         signed = Account.sign_message(
             signable,
             private_key=self.private_key
@@ -83,29 +96,33 @@ class AsterClient:
         return signed.signature.hex()
 
     def build_signed_params(self, params):
-        # Preserve insertion order. Never sort these parameters.
+        # Build the query string exactly once.
+        # The same string is used for signing and HTTP transmission.
         query_string = urlencode(params)
+
         signature = self.sign_message(query_string)
 
         return query_string + "&signature=" + signature
 
     async def get(self, path, params=None):
-        params = dict(params or {})
+        extra_params = dict(params or {})
 
-        # Parameter order is deliberately explicit.
-        ordered = [
+        reserved = {"user", "signer", "nonce", "signature"}
+
+        if any(key in reserved for key in extra_params):
+            raise ValueError("Reserved authentication parameter.")
+
+        ordered_params = [
             ("user", self.user),
             ("signer", self.signer),
             ("nonce", self.next_nonce()),
         ]
 
-        for key, value in params.items():
-            if key in ("user", "signer", "nonce", "signature"):
-                raise ValueError("Reserved authentication parameter.")
-            ordered.append((key, value))
+        ordered_params.extend(extra_params.items())
 
-        query_string = self.build_signed_params(ordered)
-        url = f"{BASE_URL}{path}?{query_string}"
+        signed_query = self.build_signed_params(ordered_params)
+
+        url = f"{BASE_URL}{path}?{signed_query}"
 
         timeout = aiohttp.ClientTimeout(total=20)
 
@@ -119,26 +136,35 @@ class AsterClient:
                     )
 
                 try:
-                    return await response.json()
+                    import json
+                    return json.loads(body)
                 except Exception:
                     raise AsterAPIError(
-                        "Aster returned an invalid JSON response."
+                        "Aster returned invalid JSON."
                     )
 
     async def ping(self):
-        async with aiohttp.ClientSession() as session:
-            async with session.get(f"{BASE_URL}/fapi/v3/ping") as response:
+        timeout = aiohttp.ClientTimeout(total=20)
+
+        async with aiohttp.ClientSession(timeout=timeout) as session:
+            async with session.get(
+                f"{BASE_URL}/fapi/v3/ping"
+            ) as response:
                 return response.status == 200
 
     async def server_time(self):
-        async with aiohttp.ClientSession() as session:
+        timeout = aiohttp.ClientTimeout(total=20)
+
+        async with aiohttp.ClientSession(timeout=timeout) as session:
             async with session.get(
                 f"{BASE_URL}/fapi/v3/time"
             ) as response:
                 return await response.json()
 
     async def exchange_info(self):
-        async with aiohttp.ClientSession() as session:
+        timeout = aiohttp.ClientTimeout(total=20)
+
+        async with aiohttp.ClientSession(timeout=timeout) as session:
             async with session.get(
                 f"{BASE_URL}/fapi/v3/exchangeInfo"
             ) as response:
@@ -157,10 +183,12 @@ class AsterClient:
         return await self.get("/fapi/v3/positionSide/dual")
 
     async def verify_read_access(self):
-        return {
-            "server_time": await self.server_time(),
-            "balance": await self.balance(),
-            "account": await self.account(),
-            "positions": await self.positions(),
-            "position_mode": await self.position_mode(),
-        }
+        result = {}
+
+        result["server_time"] = await self.server_time()
+        result["balance"] = await self.balance()
+        result["account"] = await self.account()
+        result["positions"] = await self.positions()
+        result["position_mode"] = await self.position_mode()
+
+        return result
