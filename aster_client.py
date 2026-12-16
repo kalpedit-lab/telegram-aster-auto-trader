@@ -45,11 +45,11 @@ class AsterClient:
             raise ValueError("Invalid Agent Wallet address.")
 
         try:
-            self.account = Account.from_key(self.private_key)
+            self.agent_wallet = Account.from_key(self.private_key)
         except Exception:
             raise ValueError("Invalid Agent Wallet private key.")
 
-        if self.account.address.lower() != self.signer.lower():
+        if self.agent_wallet.address.lower() != self.signer.lower():
             raise ValueError(
                 "Agent private key does not match ASTER_AGENT_ADDRESS."
             )
