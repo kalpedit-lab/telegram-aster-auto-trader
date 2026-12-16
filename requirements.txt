@@ -1,0 +1,5 @@
+
+telethon==1.46.0
+aiohttp
+eth-account
+python-dotenv
