@@ -9,7 +9,7 @@ from eth_account.messages import encode_typed_data
 
 
 BASE_URL = "https://fapi.asterdex.com"
-API_PREFIX = "/fapi/v3"
+CHAIN_ID = 1666
 ZERO_ADDRESS = "0x0000000000000000000000000000000000000000"
 
 
@@ -18,51 +18,38 @@ class AsterAPIError(Exception):
 
 
 class AsterClient:
-    """
-    Read-only Aster Futures V3 client.
-
-    This client intentionally implements GET requests only.
-    It cannot place, modify, or cancel orders.
-    """
 
     def __init__(self):
-        self.user_address = os.environ["ASTER_USER_ADDRESS"].strip()
-        self.agent_address = os.environ["ASTER_AGENT_ADDRESS"].strip()
-        self.private_key = os.environ["ASTER_AGENT_PRIVATE_KEY"].strip()
+        self.user = os.environ.get("ASTER_USER_ADDRESS", "").strip()
+        self.signer = os.environ.get("ASTER_AGENT_ADDRESS", "").strip()
+        self.private_key = os.environ.get(
+            "ASTER_AGENT_PRIVATE_KEY", ""
+        ).strip()
 
-        if not self.user_address or not self.agent_address:
-            raise ValueError("Aster wallet addresses are missing.")
+        if not self.user or not self.signer or not self.private_key:
+            raise ValueError("Missing Aster wallet credentials.")
 
         self.account = Account.from_key(self.private_key)
 
-        if self.account.address.lower() != self.agent_address.lower():
+        if self.account.address.lower() != self.signer.lower():
             raise ValueError(
-                "The private key does not match ASTER_AGENT_ADDRESS."
+                "Agent private key does not match ASTER_AGENT_ADDRESS."
             )
 
-        self.last_nonce = 0
-        self.timeout = aiohttp.ClientTimeout(total=20)
+        if not Account.is_address(self.user):
+            raise ValueError("Invalid main wallet address.")
 
-    def _next_nonce(self):
-        current = time.time_ns() // 1000
-        self.last_nonce = max(current, self.last_nonce + 1)
+        if not Account.is_address(self.signer):
+            raise ValueError("Invalid Agent Wallet address.")
+
+        self.last_nonce = 0
+
+    def next_nonce(self):
+        nonce = time.time_ns() // 1000
+        self.last_nonce = max(nonce, self.last_nonce + 1)
         return str(self.last_nonce)
 
-    def _sign_params(self, business_params=None):
-        params = {
-            str(key): str(value)
-            for key, value in (business_params or {}).items()
-        }
-
-        params["timestamp"] = str(int(time.time() * 1000))
-        params["recvWindow"] = "5000"
-        params["nonce"] = self._next_nonce()
-        params["user"] = self.user_address
-        params["signer"] = self.agent_address
-
-        # Aster V3 signs the exact URL-encoded parameter string.
-        unsigned_message = urlencode(sorted(params.items()))
-
+    def sign_message(self, message):
         typed_data = {
             "types": {
                 "EIP712Domain": [
@@ -72,104 +59,108 @@ class AsterClient:
                     {"name": "verifyingContract", "type": "address"},
                 ],
                 "Message": [
-                    {"name": "msg", "type": "string"},
+                    {"name": "msg", "type": "string"}
                 ],
             },
             "primaryType": "Message",
             "domain": {
                 "name": "AsterSignTransaction",
                 "version": "1",
-                "chainId": 1666,
+                "chainId": CHAIN_ID,
                 "verifyingContract": ZERO_ADDRESS,
             },
             "message": {
-                "msg": unsigned_message,
+                "msg": message
             },
         }
 
-        signable_message = encode_typed_data(full_message=typed_data)
+        signable = encode_typed_data(full_message=typed_data)
         signed = Account.sign_message(
-            signable_message,
-            private_key=self.private_key,
+            signable,
+            private_key=self.private_key
         )
 
-        params["signature"] = signed.signature.hex()
-        return params
+        return signed.signature.hex()
 
-    async def _get(self, endpoint, params=None, signed=False):
-        url = f"{BASE_URL}{API_PREFIX}/{endpoint.lstrip('/')}"
+    def build_signed_params(self, params):
+        # Preserve insertion order. Never sort these parameters.
+        query_string = urlencode(params)
+        signature = self.sign_message(query_string)
 
-        request_params = (
-            self._sign_params(params)
-            if signed
-            else (params or {})
-        )
+        return query_string + "&signature=" + signature
 
-        async with aiohttp.ClientSession(timeout=self.timeout) as session:
-            async with session.get(url, params=request_params) as response:
+    async def get(self, path, params=None):
+        params = dict(params or {})
+
+        # Parameter order is deliberately explicit.
+        ordered = [
+            ("user", self.user),
+            ("signer", self.signer),
+            ("nonce", self.next_nonce()),
+        ]
+
+        for key, value in params.items():
+            if key in ("user", "signer", "nonce", "signature"):
+                raise ValueError("Reserved authentication parameter.")
+            ordered.append((key, value))
+
+        query_string = self.build_signed_params(ordered)
+        url = f"{BASE_URL}{path}?{query_string}"
+
+        timeout = aiohttp.ClientTimeout(total=20)
+
+        async with aiohttp.ClientSession(timeout=timeout) as session:
+            async with session.get(url) as response:
                 body = await response.text()
 
-                if response.status >= 400:
+                if response.status != 200:
                     raise AsterAPIError(
-                        f"Aster HTTP {response.status}: {body[:500]}"
+                        f"Aster HTTP {response.status}: {body}"
                     )
 
                 try:
-                    data = await response.json()
-                except Exception as exc:
+                    return await response.json()
+                except Exception:
                     raise AsterAPIError(
-                        f"Aster returned invalid JSON: {body[:300]}"
-                    ) from exc
-
-                if isinstance(data, dict) and data.get("code", 0) not in (0, None):
-                    raise AsterAPIError(
-                        f"Aster API error: {data}"
+                        "Aster returned an invalid JSON response."
                     )
 
-                return data
-
     async def ping(self):
-        return await self._get("ping")
+        async with aiohttp.ClientSession() as session:
+            async with session.get(f"{BASE_URL}/fapi/v3/ping") as response:
+                return response.status == 200
 
-    async def get_server_time(self):
-        return await self._get("time")
+    async def server_time(self):
+        async with aiohttp.ClientSession() as session:
+            async with session.get(
+                f"{BASE_URL}/fapi/v3/time"
+            ) as response:
+                return await response.json()
 
-    async def get_exchange_info(self):
-        return await self._get("exchangeInfo")
+    async def exchange_info(self):
+        async with aiohttp.ClientSession() as session:
+            async with session.get(
+                f"{BASE_URL}/fapi/v3/exchangeInfo"
+            ) as response:
+                return await response.json()
 
-    async def get_balance(self):
-        return await self._get("balance", signed=True)
+    async def balance(self):
+        return await self.get("/fapi/v3/balance")
 
-    async def get_account(self):
-        return await self._get("account", signed=True)
+    async def account(self):
+        return await self.get("/fapi/v3/account")
 
-    async def get_positions(self):
-        return await self._get("positionRisk", signed=True)
+    async def positions(self):
+        return await self.get("/fapi/v3/positionRisk")
 
-    async def get_position_mode(self):
-        return await self._get("positionSide/dual", signed=True)
-
-    async def get_btcusdt_contract(self):
-        info = await self.get_exchange_info()
-
-        for symbol in info.get("symbols", []):
-            if symbol.get("symbol") == "BTCUSDT":
-                return symbol
-
-        raise AsterAPIError("BTCUSDT was not found in exchangeInfo.")
+    async def position_mode(self):
+        return await self.get("/fapi/v3/positionSide/dual")
 
     async def verify_read_access(self):
-        """
-        Read-only verification. No order endpoint is called.
-        """
-        results = {}
-
-        results["ping"] = await self.ping()
-        results["server_time"] = await self.get_server_time()
-        results["balance"] = await self.get_balance()
-        results["account"] = await self.get_account()
-        results["positions"] = await self.get_positions()
-        results["position_mode"] = await self.get_position_mode()
-        results["btcusdt_contract"] = await self.get_btcusdt_contract()
-
-        return results
+        return {
+            "server_time": await self.server_time(),
+            "balance": await self.balance(),
+            "account": await self.account(),
+            "positions": await self.positions(),
+            "position_mode": await self.position_mode(),
+        }
