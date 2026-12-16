@@ -1,36 +1,27 @@
 
 from trade_manager import calculate_tp_exits
 
-
-# Test 1: 3 targets
+# 3 targets: 50%, 10%, 40%
 result = calculate_tp_exits([100, 95, 90])
+assert [x["close_percent"] for x in result] == [50, 10, 40]
 
-assert [x["close_percent"] for x in result] == [
-    50.0, 10.0, 40.0
-]
-
-# Test 2: 5 targets
+# 5 targets: 50%, 10%, 10%, 10%, 20%
 result = calculate_tp_exits([100, 95, 90, 85, 80])
+assert [x["close_percent"] for x in result] == [50, 10, 10, 10, 20]
 
-assert [x["close_percent"] for x in result] == [
-    50.0, 10.0, 10.0, 30.0
-]
-
-# Test 3: 10 targets
+# 10 targets: position closes at TP6
 result = calculate_tp_exits(
     [100, 95, 90, 85, 80, 75, 70, 65, 60, 55]
 )
-
 assert [x["close_percent"] for x in result] == [
-    50.0, 10.0, 10.0, 10.0, 10.0, 10.0
+    50, 10, 10, 10, 10, 10
 ]
 
-# Test 4: One target
+# 1 target: close 100%
 result = calculate_tp_exits([100])
+assert [x["close_percent"] for x in result] == [100]
 
-assert [x["close_percent"] for x in result] == [50.0]
-
-# Test 5: Invalid empty targets
+# Empty targets must fail
 try:
     calculate_tp_exits([])
     raise AssertionError("Empty targets should fail")
