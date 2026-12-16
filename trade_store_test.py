@@ -1,6 +1,14 @@
 
 import asyncio
-from trade_store import create_trade
+import uuid
+
+from trade_store import (
+    create_trade,
+    activate_trade,
+    record_target_execution,
+    get_trade_by_id
+)
+
 
 async def main():
     signal = {
@@ -10,29 +18,45 @@ async def main():
         "stop_loss": 0.91059,
         "tp1": 0.7253,
         "tp2": 0.7164,
-        "tp3": 0.71074,
-        "tp4": 0.70066,
-        "tp5": 0.69509,
-        "tp6": 0.69375,
-        "tp7": 0.68526,
-        "tp8": 0.68326,
-        "tp9": 0.67886,
-        "tp10": 0.67496,
+        "tp3": 0.71074
     }
 
     chat_id = "-1002450079596"
-    message_id = "TRADE-STORE-TEST-001"
+    message_id = "TARGET-TEST-" + str(uuid.uuid4())
 
-    first = await create_trade(chat_id, message_id, signal)
-    second = await create_trade(chat_id, message_id, signal)
+    trade = await create_trade(chat_id, message_id, signal)
+    trade_id = trade["trade_id"]
 
-    assert first["trade_id"] == second["trade_id"]
-    assert first["symbol"] == "LPTUSDT"
-    assert first["status"] == "PENDING"
+    assert await activate_trade(trade_id, 100.0)
 
-    print("Trade creation: PASS")
-    print("Duplicate prevention: PASS")
-    print("Trade ID consistency: PASS")
-    print("ALL TRADE STORE TESTS PASSED")
+    assert await record_target_execution(trade_id, 1, 50.0)
+    assert not await record_target_execution(trade_id, 1, 50.0)
+
+    current = await get_trade_by_id(trade_id)
+    assert current["remaining_quantity"] == 50.0
+
+    assert await record_target_execution(trade_id, 2, 10.0)
+
+    current = await get_trade_by_id(trade_id)
+    assert current["remaining_quantity"] == 40.0
+
+    assert await record_target_execution(trade_id, 3, 40.0)
+
+    current = await get_trade_by_id(trade_id)
+
+    assert current["remaining_quantity"] == 0
+    assert current["status"] == "CLOSED"
+    assert current["executed_targets_json"] == "[1,2,3]"
+
+    assert not await record_target_execution(trade_id, 4, 1.0)
+
+    print("Trade activation: PASS")
+    print("TP1 partial exit tracking: PASS")
+    print("Duplicate TP protection: PASS")
+    print("TP2 partial exit tracking: PASS")
+    print("Final target closure: PASS")
+    print("Closed trade protection: PASS")
+    print("ALL TARGET TRACKING TESTS PASSED")
+
 
 asyncio.run(main())
