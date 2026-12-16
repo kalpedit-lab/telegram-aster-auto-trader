@@ -2,23 +2,65 @@
 import re
 
 
-def is_signal_update(text):
-    update_patterns = [
-        r"\bTP\s*[1-9]\d*\s*(?:HIT|REACHED|DONE)\b",
-        r"\bTARGET\s*[1-9]\d*\s*(?:HIT|REACHED|DONE)\b",
-        r"\bSL\s*(?:HIT|UPDATED|MOVED)\b",
-        r"\bSTOP\s*LOSS\s*(?:HIT|UPDATED|MOVED)\b",
-        r"\bMOVE\s+(?:SL|STOP\s*LOSS)\b",
-        r"\bBREAKEVEN\b",
-        r"\bBREAK\s*EVEN\b",
-        r"\bTRADE\s+(?:CLOSED|CLOSE|COMPLETED)\b",
-        r"\bCLOSED\s+IN\s+(?:PROFIT|LOSS)\b",
-    ]
+def clean_text(text):
+    """Remove common Telegram Markdown characters for matching."""
+    return re.sub(r"[*_`]", "", text or "").upper()
 
-    return any(
-        re.search(pattern, text, re.IGNORECASE)
-        for pattern in update_patterns
+
+def classify_message(message):
+    text = clean_text(message)
+
+    # Target reached
+    match = re.search(
+        r"\b(?:TP|TARGET)\s*#?\s*(10|[1-9])\s*"
+        r"(?:HIT|REACHED|DONE|COMPLETED)\b",
+        text
     )
+    if match:
+        return {
+            "type": "TP_HIT",
+            "target_number": int(match.group(1))
+        }
+
+    # Stop loss hit
+    if re.search(
+        r"\b(?:SL|STOP\s*LOSS)\s*"
+        r"(?:HIT|TRIGGERED|REACHED)\b",
+        text
+    ):
+        return {"type": "SL_HIT", "target_number": None}
+
+    # Stop loss changed
+    if re.search(
+        r"\b(?:SL|STOP\s*LOSS)\s*"
+        r"(?:UPDATED|MOVED|CHANGED)\b",
+        text
+    ) or re.search(
+        r"\bMOVE\s+(?:SL|STOP\s*LOSS)\b",
+        text
+    ):
+        return {"type": "SL_UPDATED", "target_number": None}
+
+    # Breakeven
+    if re.search(
+        r"\bBREAKEVEN\b|\bBREAK\s*EVEN\b",
+        text
+    ):
+        return {"type": "BREAKEVEN", "target_number": None}
+
+    # Trade closed
+    if re.search(
+        r"\bTRADE\s+(?:CLOSED|CLOSE|COMPLETED)\b"
+        r"|\bCLOSED\s+IN\s+(?:PROFIT|LOSS)\b",
+        text
+    ):
+        return {"type": "TRADE_CLOSED", "target_number": None}
+
+    return {"type": "UNKNOWN", "target_number": None}
+
+
+def is_signal_update(text):
+    return classify_message(text)["type"] != "UNKNOWN"
 
 
 def get_number(text, labels):
@@ -37,7 +79,7 @@ def get_number(text, labels):
 
 
 def parse_signal(message):
-    text = message.upper()
+    text = clean_text(message)
 
     if is_signal_update(text):
         return None
@@ -60,9 +102,7 @@ def parse_signal(message):
     symbol = symbol_match.group(1) + "USDT"
 
     entry = get_number(text, ["ENTRY PRICE", "ENTRY"])
-    stop_loss = get_number(
-        text, ["STOP LOSS", "STOPLOSS", "SL"]
-    )
+    stop_loss = get_number(text, ["STOP LOSS", "STOPLOSS", "SL"])
 
     if entry is None or stop_loss is None:
         return None
@@ -74,7 +114,6 @@ def parse_signal(message):
             text,
             [f"TARGET {number}", f"TP{number}", f"TP {number}"]
         )
-
         targets[f"tp{number}"] = target
 
     tp1 = targets["tp1"]
@@ -90,7 +129,6 @@ def parse_signal(message):
 
         for number in range(2, 11):
             target = targets[f"tp{number}"]
-
             if target is not None:
                 if target <= previous:
                     return None
@@ -104,7 +142,6 @@ def parse_signal(message):
 
         for number in range(2, 11):
             target = targets[f"tp{number}"]
-
             if target is not None:
                 if target >= previous:
                     return None
