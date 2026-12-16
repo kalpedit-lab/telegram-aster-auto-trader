@@ -8,6 +8,11 @@ from telethon.sessions import StringSession
 
 from config import ALLOWED_CHAT_ID
 from signal_parser import parse_signal
+from signal_store import (
+    load_processed,
+    is_duplicate,
+    mark_processed
+)
 
 logging.basicConfig(level=logging.INFO)
 
@@ -23,6 +28,8 @@ async def main():
         api_hash
     )
 
+    processed_ids = load_processed()
+
     await client.connect()
 
     if not await client.is_user_authorized():
@@ -30,18 +37,24 @@ async def main():
 
     print("Telegram connected.")
     print("Listening for new signals...")
-    
+
     @client.on(events.NewMessage(chats=ALLOWED_CHAT_ID, incoming=True))
     async def handler(event):
-        message = event.raw_text
+        message_id = str(event.message.id)
+        message = event.raw_text or ""
 
-        print("\nNew Telegram message received.")
+        if is_duplicate(message_id, processed_ids):
+            print("Duplicate message ignored:", message_id)
+            return
 
         signal = parse_signal(message)
 
         if signal:
             print("VALID SIGNAL DETECTED:")
             print(signal)
+
+            # Mark only after successful parsing.
+            mark_processed(message_id, processed_ids)
         else:
             print("Not a new valid signal. Ignored.")
 
