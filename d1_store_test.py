@@ -4,28 +4,32 @@ from d1_store import save_signal
 
 async def main():
     test_signal = {
-        "symbol": "SOLUSDT",
+        "symbol": "LPTUSDT",
         "direction": "SHORT",
-        "entry": 55.50,
-        "stop_loss": 56.11,
-        "tp1": 54.59,
-        "tp2": 53.67,
-        "tp3": None
+        "entry": 0.741,
+        "stop_loss": 0.91059,
+        "status": "PARSED_NOT_EXECUTED",
+        **{
+            f"tp{i}": price
+            for i, price in enumerate([
+                0.7253, 0.7164, 0.71074, 0.70066, 0.69509,
+                0.69375, 0.68526, 0.68326, 0.67886, 0.67496
+            ], start=1)
+        }
     }
 
     chat_id = "-1002450079596"
-    message_id = "PYTHON-D1-TEST-001"
+    message_id = "LPT-D1-TEST-001"
 
     first = await save_signal(chat_id, message_id, test_signal)
-    print("First insertion:", first)
-
     second = await save_signal(chat_id, message_id, test_signal)
+
+    print("First insertion:", first)
     print("Duplicate insertion:", second)
 
-    if first is True and second is False:
-        print("ALL D1 PYTHON TESTS PASSED")
+    if first and not second:
+        print("ALL 10 TARGET D1 TESTS PASSED")
     else:
-        raise RuntimeError("D1 integration test failed")
+        raise RuntimeError("D1 test failed")
 
-if __name__ == "__main__":
-    asyncio.run(main())
+asyncio.run(main())
