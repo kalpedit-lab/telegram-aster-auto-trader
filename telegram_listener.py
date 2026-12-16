@@ -8,11 +8,7 @@ from telethon.sessions import StringSession
 
 from config import ALLOWED_CHAT_ID
 from signal_parser import parse_signal
-from signal_store import (
-    load_processed,
-    is_duplicate,
-    mark_processed
-)
+from d1_store import save_signal
 
 logging.basicConfig(level=logging.INFO)
 
@@ -28,8 +24,6 @@ async def main():
         api_hash
     )
 
-    processed_ids = load_processed()
-
     await client.connect()
 
     if not await client.is_user_authorized():
@@ -41,22 +35,27 @@ async def main():
     @client.on(events.NewMessage(chats=ALLOWED_CHAT_ID, incoming=True))
     async def handler(event):
         message_id = str(event.message.id)
+        chat_id = str(event.chat_id)
         message = event.raw_text or ""
-
-        if is_duplicate(message_id, processed_ids):
-            print("Duplicate message ignored:", message_id)
-            return
 
         signal = parse_signal(message)
 
-        if signal:
-            print("VALID SIGNAL DETECTED:")
-            print(signal)
-
-            # Mark only after successful parsing.
-            mark_processed(message_id, processed_ids)
-        else:
+        if not signal:
             print("Not a new valid signal. Ignored.")
+            return
+
+        print("Valid signal detected:", signal["symbol"])
+
+        try:
+            saved = await save_signal(chat_id, message_id, signal)
+
+            if saved:
+                print("SIGNAL SAVED TO CLOUDFLARE D1:", message_id)
+            else:
+                print("DUPLICATE SIGNAL IGNORED:", message_id)
+
+        except Exception:
+            logging.exception("Failed to save signal to D1")
 
     try:
         await client.run_until_disconnected()
