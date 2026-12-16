@@ -1,16 +1,75 @@
 
 import asyncio
-import os
 import logging
+import os
 
 from telethon import TelegramClient, events
 from telethon.sessions import StringSession
 
 from config import ALLOWED_CHAT_ID
-from signal_parser import parse_signal
-from d1_store import save_signal
+from signal_parser import parse_signal, classify_message
+from d1_store import save_signal, save_lifecycle_event
 
 logging.basicConfig(level=logging.INFO)
+
+
+async def process_message(event, source):
+    message_id = str(event.message.id)
+    chat_id = str(event.chat_id)
+    message = event.raw_text or ""
+
+    if not message.strip():
+        return
+
+    # First check whether this is a new valid signal.
+    signal = parse_signal(message)
+
+    if signal:
+        print("Valid signal detected:", signal["symbol"])
+
+        try:
+            saved = await save_signal(chat_id, message_id, signal)
+
+            if saved:
+                print("SIGNAL SAVED TO D1:", message_id)
+            else:
+                print("DUPLICATE SIGNAL IGNORED:", message_id)
+
+        except Exception:
+            logging.exception("Failed to save signal")
+
+        return
+
+    # Otherwise classify it as a possible lifecycle update.
+    classification = classify_message(message)
+    event_type = classification["type"]
+
+    if event_type == "UNKNOWN":
+        print("Unrecognized message ignored.")
+        return
+
+    try:
+        saved = await save_lifecycle_event(
+            chat_id=chat_id,
+            message_id=message_id,
+            message_text=message,
+            event_type=event_type,
+            target_number=classification["target_number"],
+            source=source
+        )
+
+        if saved:
+            print(
+                "LIFECYCLE EVENT SAVED:",
+                event_type,
+                "message:",
+                message_id
+            )
+        else:
+            print("DUPLICATE LIFECYCLE EVENT IGNORED:", message_id)
+
+    except Exception:
+        logging.exception("Failed to save lifecycle event")
 
 
 async def main():
@@ -30,32 +89,21 @@ async def main():
         raise RuntimeError("Telegram session is not authorized")
 
     print("Telegram connected.")
-    print("Listening for new signals...")
+    print("Listening for new signals and edited messages...")
 
-    @client.on(events.NewMessage(chats=ALLOWED_CHAT_ID, incoming=True))
-    async def handler(event):
-        message_id = str(event.message.id)
-        chat_id = str(event.chat_id)
-        message = event.raw_text or ""
+    @client.on(events.NewMessage(
+        chats=ALLOWED_CHAT_ID,
+        incoming=True
+    ))
+    async def new_message_handler(event):
+        await process_message(event, "NEW_MESSAGE")
 
-        signal = parse_signal(message)
-
-        if not signal:
-            print("Not a new valid signal. Ignored.")
-            return
-
-        print("Valid signal detected:", signal["symbol"])
-
-        try:
-            saved = await save_signal(chat_id, message_id, signal)
-
-            if saved:
-                print("SIGNAL SAVED TO CLOUDFLARE D1:", message_id)
-            else:
-                print("DUPLICATE SIGNAL IGNORED:", message_id)
-
-        except Exception:
-            logging.exception("Failed to save signal to D1")
+    @client.on(events.MessageEdited(
+        chats=ALLOWED_CHAT_ID,
+        incoming=True
+    ))
+    async def edited_message_handler(event):
+        await process_message(event, "EDITED_MESSAGE")
 
     try:
         await client.run_until_disconnected()
