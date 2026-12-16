@@ -8,7 +8,11 @@ from telethon.sessions import StringSession
 
 from config import ALLOWED_CHAT_ID
 from signal_parser import parse_signal, classify_message
-from d1_store import save_signal, save_lifecycle_event
+from d1_store import (
+    save_signal,
+    save_lifecycle_event,
+    match_lifecycle_event
+)
 
 logging.basicConfig(level=logging.INFO)
 
@@ -21,26 +25,38 @@ async def process_message(event, source):
     if not message.strip():
         return
 
-    # First check whether this is a new valid signal.
+    reply_to = None
+
+    if event.message.reply_to:
+        reply_to = event.message.reply_to.reply_to_msg_id
+
     signal = parse_signal(message)
 
     if signal:
-        print("Valid signal detected:", signal["symbol"])
+        saved = await save_signal(chat_id, message_id, signal)
 
-        try:
-            saved = await save_signal(chat_id, message_id, signal)
+        if saved:
+            print("NEW SIGNAL SAVED:", signal["symbol"])
+        elif source == "EDITED_MESSAGE":
+            print("Existing signal message edited:", message_id)
+
+            saved = await save_lifecycle_event(
+                chat_id,
+                message_id,
+                message,
+                "SIGNAL_EDITED",
+                None,
+                source
+            )
 
             if saved:
-                print("SIGNAL SAVED TO D1:", message_id)
-            else:
-                print("DUPLICATE SIGNAL IGNORED:", message_id)
+                print("SIGNAL EDIT EVENT SAVED:", message_id)
 
-        except Exception:
-            logging.exception("Failed to save signal")
+        else:
+            print("Duplicate signal ignored:", message_id)
 
         return
 
-    # Otherwise classify it as a possible lifecycle update.
     classification = classify_message(message)
     event_type = classification["type"]
 
@@ -48,28 +64,36 @@ async def process_message(event, source):
         print("Unrecognized message ignored.")
         return
 
-    try:
-        saved = await save_lifecycle_event(
-            chat_id=chat_id,
-            message_id=message_id,
-            message_text=message,
-            event_type=event_type,
-            target_number=classification["target_number"],
-            source=source
-        )
+    saved = await save_lifecycle_event(
+        chat_id,
+        message_id,
+        message,
+        event_type,
+        classification["target_number"],
+        source
+    )
 
-        if saved:
-            print(
-                "LIFECYCLE EVENT SAVED:",
-                event_type,
-                "message:",
-                message_id
-            )
-        else:
-            print("DUPLICATE LIFECYCLE EVENT IGNORED:", message_id)
+    if not saved:
+        print("Duplicate lifecycle event ignored:", message_id)
+        return
 
-    except Exception:
-        logging.exception("Failed to save lifecycle event")
+    match = await match_lifecycle_event(
+        chat_id,
+        message_id,
+        message,
+        reply_to
+    )
+
+    print(
+        "LIFECYCLE EVENT:",
+        event_type,
+        "| MATCH:",
+        match["status"],
+        "| TRADE:",
+        match.get("trade_id"),
+        "| REASON:",
+        match.get("reason")
+    )
 
 
 async def main():
@@ -89,21 +113,27 @@ async def main():
         raise RuntimeError("Telegram session is not authorized")
 
     print("Telegram connected.")
-    print("Listening for new signals and edited messages...")
+    print("Listening for new and edited messages...")
 
     @client.on(events.NewMessage(
         chats=ALLOWED_CHAT_ID,
         incoming=True
     ))
     async def new_message_handler(event):
-        await process_message(event, "NEW_MESSAGE")
+        try:
+            await process_message(event, "NEW_MESSAGE")
+        except Exception:
+            logging.exception("New message processing failed")
 
     @client.on(events.MessageEdited(
         chats=ALLOWED_CHAT_ID,
         incoming=True
     ))
     async def edited_message_handler(event):
-        await process_message(event, "EDITED_MESSAGE")
+        try:
+            await process_message(event, "EDITED_MESSAGE")
+        except Exception:
+            logging.exception("Edited message processing failed")
 
     try:
         await client.run_until_disconnected()
