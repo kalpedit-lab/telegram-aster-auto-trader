@@ -2,6 +2,25 @@
 import re
 
 
+def is_signal_update(text):
+    update_patterns = [
+        r"\bTP\s*[1-9]\s*(?:HIT|REACHED|DONE)\b",
+        r"\bTARGET\s*[1-9]\s*(?:HIT|REACHED|DONE)\b",
+        r"\bSL\s*(?:HIT|REACHED|UPDATED|MOVED)\b",
+        r"\bSTOP\s*LOSS\s*(?:HIT|UPDATED|MOVED)\b",
+        r"\bMOVE\s+(?:SL|STOP\s*LOSS)\b",
+        r"\bBREAKEVEN\b",
+        r"\bBREAK\s*EVEN\b",
+        r"\bTRADE\s+(?:CLOSED|CLOSE|COMPLETED)\b",
+        r"\bCLOSED\s+IN\s+(?:PROFIT|LOSS)\b",
+    ]
+
+    return any(
+        re.search(pattern, text, re.IGNORECASE)
+        for pattern in update_patterns
+    )
+
+
 def get_number(text, labels):
     for label in labels:
         pattern = (
@@ -19,6 +38,10 @@ def get_number(text, labels):
 def parse_signal(message):
     text = message.upper()
 
+    # Ignore trade lifecycle updates
+    if is_signal_update(text):
+        return None
+
     # Direction
     if re.search(r"\b(SHORT|SELL)\b", text):
         direction = "SHORT"
@@ -27,7 +50,7 @@ def parse_signal(message):
     else:
         return None
 
-    # Symbol: supports W/USDT, #W/USDT, SOLUSDT
+    # Symbol
     symbol_match = re.search(
         r"#?\s*([A-Z0-9]{1,15})\s*/?\s*USDT\b",
         text
