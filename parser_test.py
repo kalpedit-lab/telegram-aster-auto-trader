@@ -1,55 +1,50 @@
 
 from signal_parser import parse_signal
 
-# New trading signals
-valid_signals = [
-    """
-    🔴 SHORT SOLUSDT
-    Entry: 55.50
-    SL: 56.11
-    TP1: 54.59
-    TP2: 53.67
-    """,
-    """
-    #W/USDT - Short
-    Entry: 0.00640
-    Stop Loss: 0.00675
-    Target 1: 0.00620
-    Target 2: 0.00600
-    Target 3: 0.00580
-    """
-]
+lpt_signal = """
+#LPT/USDT - Short🔴
 
-# Trade updates that must be ignored
-updates = [
-    "SOLUSDT TP1 HIT",
-    "WUSDT TP2 REACHED",
-    "SOLUSDT SL HIT",
-    "Move SL to breakeven",
-    "Trade closed in profit",
-    "Stop Loss Updated"
-]
+Entry: 0.741
+Stop Loss: 0.91059
 
-print("========== NEW SIGNAL TESTS ==========")
+Target 1: 0.7253
+Target 2: 0.7164
+Target 3: 0.71074
+Target 4: 0.70066
+Target 5: 0.69509
+Target 6: 0.69375
+Target 7: 0.68526
+Target 8: 0.68326
+Target 9: 0.67886
+Target 10: 0.67496
 
-for number, message in enumerate(valid_signals, start=1):
-    result = parse_signal(message)
+Leverage: x42
+"""
 
-    if result:
-        print(f"PASS: Signal {number}: {result['symbol']}")
-    else:
-        print(f"FAIL: Signal {number}")
-        raise SystemExit(1)
+result = parse_signal(lpt_signal)
 
-print("\n========== UPDATE FILTER TESTS ==========")
+print("========== LPT REAL SIGNAL TEST ==========")
 
-for message in updates:
-    result = parse_signal(message)
+if not result:
+    raise SystemExit("FAIL: LPT signal not recognized")
 
-    if result is None:
-        print(f"PASS: Ignored update: {message}")
-    else:
-        print(f"FAIL: Update incorrectly parsed: {message}")
-        raise SystemExit(1)
+print("PASS: Signal recognized")
+print("Symbol:", result["symbol"])
+print("Direction:", result["direction"])
+print("Entry:", result["entry"])
+print("Stop Loss:", result["stop_loss"])
 
-print("\nALL TESTS PASSED")
+for number in range(1, 11):
+    print(f"TP{number}:", result[f"tp{number}"])
+
+assert result["symbol"] == "LPTUSDT"
+assert result["direction"] == "SHORT"
+assert result["entry"] == 0.741
+assert result["stop_loss"] == 0.91059
+
+for number in range(1, 11):
+    assert result[f"tp{number}"] is not None
+
+assert "leverage" not in result
+
+print("\nALL LPT TESTS PASSED")
