@@ -28,7 +28,16 @@ jobs:
       - name: Test Aster authentication locally
         run: |
           python -u aster_auth_test.py
-
+      - name: Check required secret availability
+        env:
+          ASTER_USER_ADDRESS: ${{ secrets.ASTER_USER_ADDRESS }}
+          ASTER_AGENT_ADDRESS: ${{ secrets.ASTER_AGENT_ADDRESS }}
+          ASTER_AGENT_PRIVATE_KEY: ${{ secrets.ASTER_AGENT_PRIVATE_KEY }}
+        run: |
+          test -n "$ASTER_USER_ADDRESS" || (echo "Missing ASTER_USER_ADDRESS" && exit 1)
+          test -n "$ASTER_AGENT_ADDRESS" || (echo "Missing ASTER_AGENT_ADDRESS" && exit 1)
+          test -n "$ASTER_AGENT_PRIVATE_KEY" || (echo "Missing ASTER_AGENT_PRIVATE_KEY" && exit 1)
+          echo "All three required secrets are available."
       - name: Verify Aster account (read only)
         env:
           ASTER_USER_ADDRESS: ${{ secrets.ASTER_USER_ADDRESS }}
