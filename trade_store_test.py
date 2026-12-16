@@ -1,6 +1,6 @@
 
-import json
 import asyncio
+import json
 import uuid
 
 from trade_store import (
@@ -30,28 +30,32 @@ async def main():
 
     assert await activate_trade(trade_id, 100.0)
 
+    # TP1: close 50%
     assert await record_target_execution(trade_id, 1, 50.0)
     assert not await record_target_execution(trade_id, 1, 50.0)
 
     current = await get_trade_by_id(trade_id)
     assert current["remaining_quantity"] == 50.0
 
+    # TP2: close 10%
     assert await record_target_execution(trade_id, 2, 10.0)
 
     current = await get_trade_by_id(trade_id)
     assert current["remaining_quantity"] == 40.0
 
+    # TP3: close remaining 40%
     assert await record_target_execution(trade_id, 3, 40.0)
 
     current = await get_trade_by_id(trade_id)
 
     assert current["remaining_quantity"] == 0
     assert current["status"] == "CLOSED"
-  actual_targets = json.loads(current["executed_targets_json"])
 
-print("Stored target history:", actual_targets)
+    actual_targets = json.loads(current["executed_targets_json"])
+    print("Stored target history:", actual_targets)
+    assert actual_targets == [1, 2, 3]
 
-assert actual_targets == [1, 2, 3]
+    # No further exits allowed after closure
     assert not await record_target_execution(trade_id, 4, 1.0)
 
     print("Trade activation: PASS")
