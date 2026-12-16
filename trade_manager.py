@@ -13,7 +13,9 @@ def calculate_tp_exits(targets):
         if remaining <= 0:
             break
 
-        if index == 0:
+        if len(targets) == 1:
+            percentage = 100.0
+        elif index == 0:
             percentage = 50.0
         elif index == len(targets) - 1:
             percentage = remaining
