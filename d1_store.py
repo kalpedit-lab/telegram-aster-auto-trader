@@ -13,12 +13,18 @@ D1_URL = (
 
 
 async def save_signal(chat_id, message_id, signal):
-    sql = """
-    INSERT OR IGNORE INTO processed_signals
-    (chat_id, message_id, symbol, direction, entry,
-     stop_loss, tp1, tp2, tp3, status)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'RECEIVED')
-    """
+    columns = [
+        "chat_id", "message_id", "symbol", "direction",
+        "entry", "stop_loss"
+    ] + [f"tp{i}" for i in range(1, 11)] + ["status"]
+
+    placeholders = ", ".join(["?"] * len(columns))
+    column_names = ", ".join(columns)
+
+    sql = (
+        f"INSERT OR IGNORE INTO processed_signals "
+        f"({column_names}) VALUES ({placeholders})"
+    )
 
     values = [
         str(chat_id),
@@ -26,11 +32,11 @@ async def save_signal(chat_id, message_id, signal):
         signal["symbol"],
         signal["direction"],
         signal["entry"],
-        signal["stop_loss"],
-        signal["tp1"],
-        signal["tp2"],
-        signal["tp3"]
+        signal["stop_loss"]
     ]
+
+    values.extend(signal.get(f"tp{i}") for i in range(1, 11))
+    values.append("RECEIVED")
 
     headers = {
         "Authorization": f"Bearer {API_TOKEN}",
@@ -50,7 +56,6 @@ async def save_signal(chat_id, message_id, signal):
             headers=headers,
             json=payload
         ) as response:
-
             response.raise_for_status()
             result = await response.json()
 
