@@ -1,0 +1,1 @@
+# telegram-aster-auto-trader
