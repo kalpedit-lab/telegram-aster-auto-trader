@@ -2,15 +2,19 @@
 import os
 import re
 import time
+import json
 from urllib.parse import urlencode
 
 import aiohttp
+from yarl import URL
 from eth_account import Account
 from eth_account.messages import encode_typed_data
 
 
 BASE_URL = "https://fapi.asterdex.com"
+
 CHAIN_ID = 1666
+
 ZERO_ADDRESS = "0x0000000000000000000000000000000000000000"
 
 ADDRESS_PATTERN = re.compile(r"^0x[a-fA-F0-9]{40}$")
@@ -23,6 +27,7 @@ class AsterAPIError(Exception):
 class AsterClient:
 
     def __init__(self):
+
         self.user = os.environ.get(
             "ASTER_USER_ADDRESS", ""
         ).strip()
@@ -57,11 +62,18 @@ class AsterClient:
         self.last_nonce = 0
 
     def next_nonce(self):
+
         nonce = time.time_ns() // 1000
-        self.last_nonce = max(nonce, self.last_nonce + 1)
+
+        self.last_nonce = max(
+            nonce,
+            self.last_nonce + 1
+        )
+
         return str(self.last_nonce)
 
     def sign_message(self, message):
+
         typed_data = {
             "types": {
                 "EIP712Domain": [
@@ -74,19 +86,24 @@ class AsterClient:
                     {"name": "msg", "type": "string"}
                 ],
             },
+
             "primaryType": "Message",
+
             "domain": {
                 "name": "AsterSignTransaction",
                 "version": "1",
                 "chainId": CHAIN_ID,
                 "verifyingContract": ZERO_ADDRESS,
             },
+
             "message": {
                 "msg": message
             },
         }
 
-        signable = encode_typed_data(full_message=typed_data)
+        signable = encode_typed_data(
+            full_message=typed_data
+        )
 
         signed = Account.sign_message(
             signable,
@@ -96,8 +113,10 @@ class AsterClient:
         return signed.signature.hex()
 
     def build_signed_params(self, params):
-        # Build the query string exactly once.
-        # The same string is used for signing and HTTP transmission.
+
+        # Preserve parameter order.
+        # This exact string is used for signing and transmission.
+
         query_string = urlencode(params)
 
         signature = self.sign_message(query_string)
@@ -105,12 +124,20 @@ class AsterClient:
         return query_string + "&signature=" + signature
 
     async def get(self, path, params=None):
+
         extra_params = dict(params or {})
 
-        reserved = {"user", "signer", "nonce", "signature"}
+        reserved = {
+            "user",
+            "signer",
+            "nonce",
+            "signature"
+        }
 
         if any(key in reserved for key in extra_params):
-            raise ValueError("Reserved authentication parameter.")
+            raise ValueError(
+                "Reserved authentication parameter."
+            )
 
         ordered_params = [
             ("user", self.user),
@@ -118,16 +145,29 @@ class AsterClient:
             ("nonce", self.next_nonce()),
         ]
 
-        ordered_params.extend(extra_params.items())
+        ordered_params.extend(
+            (key, str(value))
+            for key, value in extra_params.items()
+        )
 
-        signed_query = self.build_signed_params(ordered_params)
+        signed_query = self.build_signed_params(
+            ordered_params
+        )
 
-        url = f"{BASE_URL}{path}?{signed_query}"
+        # Prevent URL re-encoding after signing.
+        url = URL(
+            f"{BASE_URL}{path}?{signed_query}",
+            encoded=True
+        )
 
         timeout = aiohttp.ClientTimeout(total=20)
 
-        async with aiohttp.ClientSession(timeout=timeout) as session:
+        async with aiohttp.ClientSession(
+            timeout=timeout
+        ) as session:
+
             async with session.get(url) as response:
+
                 body = await response.text()
 
                 if response.status != 200:
@@ -136,59 +176,105 @@ class AsterClient:
                     )
 
                 try:
-                    import json
                     return json.loads(body)
-                except Exception:
+
+                except json.JSONDecodeError:
                     raise AsterAPIError(
                         "Aster returned invalid JSON."
                     )
 
     async def ping(self):
+
         timeout = aiohttp.ClientTimeout(total=20)
 
-        async with aiohttp.ClientSession(timeout=timeout) as session:
+        async with aiohttp.ClientSession(
+            timeout=timeout
+        ) as session:
+
             async with session.get(
                 f"{BASE_URL}/fapi/v3/ping"
             ) as response:
+
                 return response.status == 200
 
     async def server_time(self):
+
         timeout = aiohttp.ClientTimeout(total=20)
 
-        async with aiohttp.ClientSession(timeout=timeout) as session:
+        async with aiohttp.ClientSession(
+            timeout=timeout
+        ) as session:
+
             async with session.get(
                 f"{BASE_URL}/fapi/v3/time"
             ) as response:
-                return await response.json()
+
+                body = await response.text()
+
+                if response.status != 200:
+                    raise AsterAPIError(
+                        f"Server time error: {body}"
+                    )
+
+                return json.loads(body)
 
     async def exchange_info(self):
+
         timeout = aiohttp.ClientTimeout(total=20)
 
-        async with aiohttp.ClientSession(timeout=timeout) as session:
+        async with aiohttp.ClientSession(
+            timeout=timeout
+        ) as session:
+
             async with session.get(
                 f"{BASE_URL}/fapi/v3/exchangeInfo"
             ) as response:
-                return await response.json()
+
+                body = await response.text()
+
+                if response.status != 200:
+                    raise AsterAPIError(
+                        f"Exchange info error: {body}"
+                    )
+
+                return json.loads(body)
 
     async def balance(self):
-        return await self.get("/fapi/v3/balance")
 
-    async def account(self):
-        return await self.get("/fapi/v3/account")
+        return await self.get(
+            "/fapi/v3/balance"
+        )
+
+    async def get_account(self):
+
+        return await self.get(
+            "/fapi/v3/account"
+        )
 
     async def positions(self):
-        return await self.get("/fapi/v3/positionRisk")
+
+        return await self.get(
+            "/fapi/v3/positionRisk"
+        )
 
     async def position_mode(self):
-        return await self.get("/fapi/v3/positionSide/dual")
+
+        return await self.get(
+            "/fapi/v3/positionSide/dual"
+        )
 
     async def verify_read_access(self):
+
         result = {}
 
         result["server_time"] = await self.server_time()
+
         result["balance"] = await self.balance()
-        result["account"] = await self.account()
+
+        result["account"] = await self.get_account()
+
         result["positions"] = await self.positions()
+
         result["position_mode"] = await self.position_mode()
 
         return result
